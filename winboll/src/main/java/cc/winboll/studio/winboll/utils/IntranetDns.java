@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 
+import cc.winboll.studio.winboll.BuildConfig;
+
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -18,15 +20,25 @@ import java.util.Locale;
 
 /**
  * Intranet DNS module: resolves *.studio.winboll with the configured intranet DNS
- * (primary, default 192.168.123.222) and falls back to a public DNS (secondary).
+ * (primary) and falls back to a public DNS (secondary).
  *
- * Authentication rule: an intranet host name must be answered by the configured
- * intranet DNS. Answers for intranet names coming from the public DNS are reported
- * as untrusted, because a public resolver cannot legitimately own those names.
+ * Both server fields are empty by default: when the user leaves them blank the module
+ * uses the DNS of the current network (the system resolver), which is the normal case
+ * for a device that already joined the LAN. The settings page can also set an explicit
+ * primary / secondary server; values are kept in device preferences.
+ *
+ * Build-time defaults may still be injected from winboll.properties
+ * (IntranetDNSPrimary / IntranetDNSSecondary), but they are optional and empty unless
+ * the local properties file sets them, so no IP literal is kept in the tracked source.
+ *
+ * Authentication rule: an intranet host name answered by a configured intranet DNS is
+ * reported as trusted; answers from a public resolver are reported as untrusted, because
+ * a public resolver cannot legitimately own those names. Answers returned by the
+ * network's own DNS are labelled as such and are not judged.
  *
  * Note: Android does not allow an app to change the system resolver. This module is
  * the app-side resolver used by diagnostics and by future API calls; WebView still
- * follows the system DNS, so the LAN DHCP should hand out 192.168.123.222 as primary.
+ * follows the system DNS.
  *
  * @Author ZhanGSKen&豆包&Big Pickle&MiMo
  * @Date 2026/11/28
@@ -39,10 +51,10 @@ public class IntranetDns {
     public static final String KEY_PRIMARY = "dns_primary";
     public static final String KEY_SECONDARY = "dns_secondary";
 
-    /** Default intranet DNS server (LAN side). */
-    public static final String DEFAULT_PRIMARY = "192.168.123.222";
-    /** Default public DNS server, used only when the intranet one does not answer. */
-    public static final String DEFAULT_SECONDARY = "223.5.5.5";
+    /** Optional intranet DNS server injected from winboll.properties (empty by default). */
+    public static final String DEFAULT_PRIMARY = BuildConfig.INTRANET_DNS_PRIMARY;
+    /** Optional secondary DNS fallback injected from winboll.properties (empty by default). */
+    public static final String DEFAULT_SECONDARY = BuildConfig.INTRANET_DNS_SECONDARY;
 
     /** Domain suffix served by the intranet DNS. */
     public static final String INTRANET_SUFFIX = ".studio.winboll";
@@ -60,6 +72,8 @@ public class IntranetDns {
         public long elapsedMs;
         public String error;
         public boolean trusted;
+        /** True when the answer came from the DNS of the current network (system resolver). */
+        public boolean networkDns;
 
         public boolean isOk() {
             return error == null && addresses.size() > 0;
@@ -82,17 +96,34 @@ public class IntranetDns {
                 }
             }
             sb.append("\nDNS: ").append(server).append(" · ").append(elapsedMs).append(" ms");
-            sb.append(" · ").append(trusted ? "内网应答（可信）" : "非内网应答（不可信）");
+            if (networkDns) {
+                sb.append(" · 系统解析");
+            } else {
+                sb.append(" · ").append(trusted ? "内网应答（可信）" : "非内网应答（不可信）");
+            }
             return sb.toString();
         }
     }
 
+    /**
+     * Primary DNS: device preference first, then the optional build-time default.
+     * Empty by default, which means "use the DNS of the current network".
+     */
     public static String getPrimary(Context context) {
-        return getPrefs(context).getString(KEY_PRIMARY, DEFAULT_PRIMARY);
+        String value = getPrefs(context).getString(KEY_PRIMARY, null);
+        if (TextUtils.isEmpty(value) || value.trim().length() == 0) {
+            return DEFAULT_PRIMARY;
+        }
+        return value.trim();
     }
 
+    /** Secondary DNS: same resolution order as {@link #getPrimary(Context)}. */
     public static String getSecondary(Context context) {
-        return getPrefs(context).getString(KEY_SECONDARY, DEFAULT_SECONDARY);
+        String value = getPrefs(context).getString(KEY_SECONDARY, null);
+        if (TextUtils.isEmpty(value) || value.trim().length() == 0) {
+            return DEFAULT_SECONDARY;
+        }
+        return value.trim();
     }
 
     public static void saveServers(Context context, String primary, String secondary) {
@@ -113,28 +144,77 @@ public class IntranetDns {
     }
 
     /**
-     * Resolve the host with the intranet DNS first, then the public DNS.
+     * Resolve the host with the intranet DNS first, then the secondary DNS.
+     * When neither is configured (the default), or when both fail, the DNS of the
+     * current network (system resolver) is used.
      * Never throws; errors are reported inside the result.
      */
     public static Result resolve(Context context, String host) {
         String primary = getPrimary(context);
         String secondary = getSecondary(context);
 
-        Result first = queryOnce(primary, host);
-        first.trusted = isIntranetHost(host) && isIntranetServer(primary);
-        if (first.isOk()) {
-            return first;
+        if (TextUtils.isEmpty(primary) && TextUtils.isEmpty(secondary)) {
+            return resolveByNetwork(host);
         }
 
-        Result second = queryOnce(secondary, host);
-        second.trusted = isIntranetHost(host) && isIntranetServer(secondary);
-        if (second.isOk()) {
-            return second;
+        Result reported = null;
+        if (!TextUtils.isEmpty(primary)) {
+            Result first = queryOnce(primary, host);
+            first.trusted = isIntranetHost(host) && isIntranetServer(primary);
+            if (first.isOk()) {
+                return first;
+            }
+            reported = first;
         }
 
-        // Both failed: keep the intranet attempt as the reported failure.
-        first.error = first.error == null ? "no answer" : first.error;
-        return first;
+        if (!TextUtils.isEmpty(secondary) && !secondary.equalsIgnoreCase(primary)) {
+            Result second = queryOnce(secondary, host);
+            second.trusted = isIntranetHost(host) && isIntranetServer(secondary);
+            if (second.isOk()) {
+                return second;
+            }
+            if (reported == null) {
+                reported = second;
+            }
+        }
+
+        // Last resort: let the current network resolve the name.
+        Result network = resolveByNetwork(host);
+        if (network.isOk()) {
+            return network;
+        }
+        if (reported == null) {
+            reported = network;
+        }
+        reported.error = reported.error == null ? "no answer" : reported.error;
+        return reported;
+    }
+
+    /** Resolve with the DNS of the current network (the system resolver). */
+    private static Result resolveByNetwork(String host) {
+        Result result = new Result();
+        result.server = "当前网络 DNS";
+        result.networkDns = true;
+        long started = System.currentTimeMillis();
+        try {
+            InetAddress[] all = InetAddress.getAllByName(host);
+            if (all != null) {
+                for (int i = 0; i < all.length; i++) {
+                    String ip = all[i].getHostAddress();
+                    if (ip != null && !result.addresses.contains(ip)) {
+                        result.addresses.add(ip);
+                    }
+                }
+            }
+            if (result.addresses.isEmpty()) {
+                result.error = "no A record";
+            }
+        } catch (Exception e) {
+            result.error = e.getClass().getSimpleName();
+        } finally {
+            result.elapsedMs = System.currentTimeMillis() - started;
+        }
+        return result;
     }
 
     private static boolean isIntranetServer(String server) {
@@ -325,10 +405,15 @@ public class IntranetDns {
     public static String describeServers(Context context) {
         String primary = getPrimary(context);
         String secondary = getSecondary(context);
+        if (TextUtils.isEmpty(primary) && TextUtils.isEmpty(secondary)) {
+            return "当前网络 DNS";
+        }
         if (TextUtils.isEmpty(secondary)) {
             return primary;
         }
         return primary + " / " + secondary;
     }
 }
+
+
 

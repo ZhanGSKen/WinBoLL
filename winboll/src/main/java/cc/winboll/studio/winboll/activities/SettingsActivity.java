@@ -101,7 +101,7 @@ public class SettingsActivity extends BaseWinBoLLActivity {
             }
         });
 
-        // 内网 DNS：主 DNS 为内网解析服务，公网 DNS 仅作回退
+        // 内网 DNS：主留空则用当前网络（系统）DNS，次 DNS 仅作回退
         final EditText etDnsPrimary = (EditText) findViewById(R.id.et_dns_primary);
         final EditText etDnsSecondary = (EditText) findViewById(R.id.et_dns_secondary);
         etDnsPrimary.setText(IntranetDns.getPrimary(this));
@@ -113,7 +113,8 @@ public class SettingsActivity extends BaseWinBoLLActivity {
             public void onClick(View v) {
                 String primary = etDnsPrimary.getText().toString().trim();
                 String secondary = etDnsSecondary.getText().toString().trim();
-                if (TextUtils.isEmpty(primary) || !isIpv4Literal(primary)) {
+                // Both empty is valid: the module then uses the DNS of the current network.
+                if (!TextUtils.isEmpty(primary) && !isIpv4Literal(primary)) {
                     Toast.makeText(SettingsActivity.this, R.string.toast_dns_invalid, Toast.LENGTH_SHORT).show();
                     return;
                 }

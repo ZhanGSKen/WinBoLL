@@ -16,3 +16,11 @@
 
 ## WinBoLL Nexus Password
 #Nexus.password=CHANGE_ME
+
+## Intranet DNS for the in-app DNS module (per machine, keep this file local)
+## Leave both commented out (default) to use the DNS of the current network.
+## Set them only when the app must resolve intranet names with a specific server:
+## Primary = intranet resolver, Secondary = fallback (only when primary fails).
+#IntranetDNSPrimary=192.0.2.10
+#IntranetDNSSecondary=192.0.2.20
+

@@ -127,6 +127,13 @@ android {
 
     }
 
+    // Intranet DNS defaults come from winboll.properties (per machine, git-ignored),
+    // never from the tracked source. Empty value means "not configured here".
+    defaultConfig {
+        buildConfigField "String", "INTRANET_DNS_PRIMARY", "\"${winbollProps['IntranetDNSPrimary'] ?: ''}\""
+        buildConfigField "String", "INTRANET_DNS_SECONDARY", "\"${winbollProps['IntranetDNSSecondary'] ?: ''}\""
+    }
+
     flavorDimensions "WinBoLLApp"
     productFlavors {
         beta {
