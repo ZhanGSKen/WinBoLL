@@ -229,7 +229,7 @@ public class HttpAuthHelper {
                     String user = etUser.getText().toString().trim();
                     String pass = etPass.getText().toString();
                     if (user.length() == 0) {
-                        // 用户名为空视为取消，避免 proceed 空凭据形成死循环
+                        // 用户名为空视为取消，避免 proceed 空凭据形成无限循环
                         answerCancel(key);
                         return;
                     }

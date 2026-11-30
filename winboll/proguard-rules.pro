@@ -143,7 +143,7 @@
 -dontwarn org.ietf.jgss.**
 -dontwarn org.joda.time.**
 -dontwarn springfox.**
-# fastjson 1.2.76 内置 JAX-RS/Jersey 死 service 注册引用的接口类（同上不在 classpath），
+# fastjson 1.2.76 内置 JAX-RS/Jersey 非存在类 service 注册引用的接口类（同上不在 classpath），
 # 对应 META-INF/services 文件已在 packagingOptions 排除出 APK，此处屏蔽 R8 合并 jar 阶段的警告
 -dontwarn javax.ws.rs.**
 -dontwarn org.glassfish.**
